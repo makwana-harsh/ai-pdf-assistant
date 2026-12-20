@@ -1,7 +1,20 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.db.database import engine, Base
+from app.db import models
+from app.routes import auth, chats 
 
-app = FastAPI()
+Base.metadata.create_all(bind=engine)
 
-@app.get("/")
-def home():
-    return {"message": "AI PDF Assistant Backend Running"}
+app = FastAPI(title="Multi-Doc RAG API")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],  # React Vite URL
+    allow_credentials=True,                   # Required for cookies
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(auth.router)
+app.include_router(chats.router)  
