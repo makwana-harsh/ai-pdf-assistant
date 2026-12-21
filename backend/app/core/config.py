@@ -8,5 +8,8 @@ class Settings:
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-secret")
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
     IS_PROD: bool = os.getenv("ENVIRONMENT", "development") == "production"
+    CLOUDINARY_CLOUD_NAME: str = os.getenv("CLOUDINARY_CLOUD_NAME", "")
+    CLOUDINARY_API_KEY: str = os.getenv("CLOUDINARY_API_KEY", "")
+    CLOUDINARY_API_SECRET: str = os.getenv("CLOUDINARY_API_SECRET", "")
 
 settings = Settings()

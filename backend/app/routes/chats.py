@@ -5,6 +5,8 @@ from sqlalchemy.sql import func
 from app.db.database import get_db
 from app.db.models import Chat, Message, User
 from app.core.security import get_current_user
+from app.services.cloudinary_service import delete_chat_folder
+from typing import Optional
 
 router = APIRouter(prefix="/chats", tags=["Chats"])
 
@@ -22,6 +24,14 @@ def get_user_chat(chat_id: int, user: User, db: Session) -> Chat:
         raise HTTPException(status_code=404, detail="Chat not found")
     return chat
 
+def fetch_messages_page(db: Session, chat_id: int, limit: int, before_id: Optional[int] = None):
+    query = db.query(Message).filter(Message.chat_id == chat_id)
+    if before_id is not None:
+        query = query.filter(Message.id < before_id)
+    rows = query.order_by(Message.id.desc()).limit(limit + 1).all()
+    has_more = len(rows) > limit
+    return list(reversed(rows[:limit])), has_more  # Chronological order (oldest -> newest)
+
 @router.post("")
 def create_chat(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     chat = Chat(user_id=current_user.id, title="New Chat")
@@ -31,24 +41,32 @@ def create_chat(current_user: User = Depends(get_current_user), db: Session = De
     return chat
 
 @router.get("")
-def get_all_chats(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return (
+def get_all_chats(
+    limit: int = 20,
+    offset: int = 0,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = (
         db.query(Chat)
         .filter(Chat.user_id == current_user.id)
         .order_by(Chat.updated_at.desc())
+        .offset(offset)
+        .limit(limit + 1)
         .all()
     )
+    return {"chats": rows[:limit], "has_more": len(rows) > limit}
 
 @router.get("/{chat_id}")
-def get_chat(chat_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_chat(
+    chat_id: int,
+    limit: int = 20,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     chat = get_user_chat(chat_id, current_user, db)
-    messages = (
-        db.query(Message)
-        .filter(Message.chat_id == chat.id)
-        .order_by(Message.created_at.asc())
-        .all()
-    )
-    return {"chat": chat, "messages": messages}
+    messages, has_more = fetch_messages_page(db, chat.id, limit)
+    return {"chat": chat, "messages": messages, "has_more": has_more}
 
 @router.patch("/{chat_id}")
 def update_title(chat_id: int, body: UpdateTitleBody, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -60,12 +78,14 @@ def update_title(chat_id: int, body: UpdateTitleBody, current_user: User = Depen
     db.refresh(chat)
     return chat
 
+
 @router.delete("/{chat_id}")
 def delete_chat(chat_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     chat = get_user_chat(chat_id, current_user, db)
-    db.delete(chat)
+    delete_chat_folder(current_user.id, chat.id)  # <-- Wipes PDFs & faiss.index from Cloudinary
+    db.delete(chat)                                # <-- Cascades documents, chunks, messages in SQLite
     db.commit()
-    return {"message": "Chat deleted"}
+    return {"message": "Chat and all files deleted"}
 
 @router.post("/{chat_id}/messages")
 def add_message(chat_id: int, body: MessageBody, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -91,11 +111,13 @@ def add_message(chat_id: int, body: MessageBody, current_user: User = Depends(ge
     return {"message": msg, "chat_title": chat.title}
 
 @router.get("/{chat_id}/messages")
-def get_messages(chat_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_messages(
+    chat_id: int,
+    limit: int = 20,
+    before_id: Optional[int] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     chat = get_user_chat(chat_id, current_user, db)
-    return (
-        db.query(Message)
-        .filter(Message.chat_id == chat.id)
-        .order_by(Message.created_at.asc())
-        .all()
-    )
+    messages, has_more = fetch_messages_page(db, chat.id, limit, before_id)
+    return {"messages": messages, "has_more": has_more}
