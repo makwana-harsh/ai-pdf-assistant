@@ -3,6 +3,7 @@ import cloudinary.uploader
 import cloudinary.api
 import cloudinary.utils
 from app.core.config import settings
+import urllib.request
 
 cloudinary.config(
     cloud_name=settings.CLOUDINARY_CLOUD_NAME,
@@ -15,9 +16,10 @@ def upload_raw_file(file_bytes: bytes, public_id: str, asset_folder: str) -> dic
     return cloudinary.uploader.upload(
         file_bytes,
         public_id=public_id,
-        asset_folder=asset_folder,   # <-- Creates visible folder in Cloudinary UI
+        asset_folder=asset_folder,
         resource_type="raw",
         overwrite=True,
+        invalidate=True,  # Clears CDN cache when faiss.index updates
     )
 
 def get_file_url(public_id: str) -> str:
@@ -31,3 +33,11 @@ def delete_chat_folder(user_id: int, chat_id: int):
         cloudinary.api.delete_folder(folder)
     except Exception:
         pass
+
+def download_raw_file(public_id: str) -> bytes | None:
+    try:
+        info = cloudinary.api.resource(public_id, resource_type="raw")
+        with urllib.request.urlopen(info["secure_url"]) as resp:
+            return resp.read()
+    except Exception:
+        return None

@@ -7,6 +7,10 @@ from app.db.models import Chat, Message, User
 from app.core.security import get_current_user
 from app.services.cloudinary_service import delete_chat_folder
 from typing import Optional
+from app.services.vector_service import delete_local_index
+from app.db.models import Chat, Message, Document, Chunk, User
+from app.services.vector_service import search_chat_index
+from app.services.rag_service import generate_rag_answer
 
 router = APIRouter(prefix="/chats", tags=["Chats"])
 
@@ -82,8 +86,9 @@ def update_title(chat_id: int, body: UpdateTitleBody, current_user: User = Depen
 @router.delete("/{chat_id}")
 def delete_chat(chat_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     chat = get_user_chat(chat_id, current_user, db)
-    delete_chat_folder(current_user.id, chat.id)  # <-- Wipes PDFs & faiss.index from Cloudinary
-    db.delete(chat)                                # <-- Cascades documents, chunks, messages in SQLite
+    delete_chat_folder(current_user.id, chat.id)
+    delete_local_index(chat.id)   # <-- Add this line
+    db.delete(chat)
     db.commit()
     return {"message": "Chat and all files deleted"}
 
@@ -121,3 +126,99 @@ def get_messages(
     chat = get_user_chat(chat_id, current_user, db)
     messages, has_more = fetch_messages_page(db, chat.id, limit, before_id)
     return {"messages": messages, "has_more": has_more}
+
+
+class AskBody(BaseModel):
+    question: str
+    document_ids: Optional[list[int]] = None  # None/empty = search ALL docs in chat
+
+@router.post("/{chat_id}/ask")
+def ask_question(
+    chat_id: int,
+    body: AskBody,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+
+    chat = get_user_chat(chat_id, current_user, db)
+
+    # 1. Determine allowed vector IDs (Single / Multiple / All docs in this chat)
+    allowed_vector_ids = None
+    if body.document_ids:
+        rows = (
+            db.query(Chunk.vector_id)
+            .join(Document, Chunk.document_id == Document.id)
+            .filter(Document.chat_id == chat.id, Document.id.in_(body.document_ids))
+            .all()
+        )
+        allowed_vector_ids = [r[0] for r in rows]
+        if not allowed_vector_ids:
+            raise HTTPException(status_code=400, detail="No indexed chunks found for selected documents")
+
+    # 2. Vector search via FAISS
+    matched_ids = search_chat_index(current_user.id, chat.id, question, allowed_vector_ids, k=10)
+    if not matched_ids:
+        raise HTTPException(status_code=400, detail="Please upload at least one document to this chat first")
+
+    # 3. Fetch matching chunks + filename + page_number from SQLite
+    chunk_rows = (
+        db.query(Chunk, Document.filename, Document.id)
+        .join(Document, Chunk.document_id == Document.id)
+        .filter(Document.chat_id == chat.id, Chunk.vector_id.in_(matched_ids))
+        .all()
+    )
+    chunk_map = {
+        c.vector_id: {
+            "document_id": doc_id,
+            "filename": fname,
+            "page_number": c.page_number,
+            "chunk_text": c.chunk_text,
+        }
+        for c, fname, doc_id in chunk_rows
+    }
+    sources = [chunk_map[vid] for vid in matched_ids if vid in chunk_map]
+
+    # 4. Fetch last 4 messages for follow-up context
+    recent_msgs = (
+        db.query(Message)
+        .filter(Message.chat_id == chat.id)
+        .order_by(Message.id.desc())
+        .limit(4)
+        .all()
+    )
+    history = [{"role": m.role, "content": m.content} for m in reversed(recent_msgs)]
+
+    # 5. Generate AI answer
+    answer = generate_rag_answer(question, sources, history)
+
+    # 6. Auto-title on 1st user message + save both messages
+    if chat.title == "New Chat":
+        if db.query(Message).filter(Message.chat_id == chat.id).count() == 0:
+            chat.title = question[:45] + ("..." if len(question) > 45 else "")
+
+    user_msg = Message(chat_id=chat.id, role="user", content=question)
+    ai_msg = Message(chat_id=chat.id, role="assistant", content=answer)
+    chat.updated_at = func.now()
+    db.add_all([user_msg, ai_msg])
+    db.commit()
+    db.refresh(user_msg)
+    db.refresh(ai_msg)
+
+    return {
+        "answer": answer,
+        "chat_title": chat.title,
+        "sources": [
+            {
+                "document_id": s["document_id"],
+                "filename": s["filename"],
+                "page_number": s["page_number"],
+                "snippet": s["chunk_text"][:150] + "...",
+            }
+            for s in sources
+        ],
+        "user_message": user_msg,
+        "assistant_message": ai_msg,
+    }
