@@ -3,7 +3,7 @@ from app.core.config import settings
 
 client = Groq(api_key=settings.GROQ_API_KEY)
 
-def generate_rag_answer(question: str, sources: list[dict], history: list[dict]) -> str:
+def stream_rag_answer(question: str, sources: list[dict], history: list[dict]):
     context = "\n\n".join(
         f"[File: {s['filename']} | Page: {s['page_number']}]\n{s['chunk_text']}"
         for s in sources
@@ -20,7 +20,6 @@ def generate_rag_answer(question: str, sources: list[dict], history: list[dict])
         }
     ]
 
-    # Include last few messages for follow-up context
     for msg in history:
         messages.append({"role": msg["role"], "content": msg["content"]})
 
@@ -29,9 +28,13 @@ def generate_rag_answer(question: str, sources: list[dict], history: list[dict])
         "content": f"Context:\n{context}\n\nQuestion: {question}",
     })
 
-    response = client.chat.completions.create(
+    stream = client.chat.completions.create(
         model="openai/gpt-oss-20b",
         messages=messages,
         temperature=0.2,
+        stream=True,
     )
-    return response.choices[0].message.content
+
+    for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta.content:
+            yield chunk.choices[0].delta.content

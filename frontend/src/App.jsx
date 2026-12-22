@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import ReactMarkdown from 'react-markdown'
 import { api, ApiError } from './api.js'
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -23,10 +25,13 @@ function Icon({ name, size = 18, strokeWidth = 1.8, ...props }) {
     logout: <><path d="M10 17l5-5-5-5M15 12H3" /><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6" /></>,
     menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
     message: <><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z" /></>,
+    more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
+    moon: <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" />,
     plus: <><path d="M12 5v14M5 12h14" /></>,
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
     send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>,
     sparkle: <><path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3Z" /><path d="m19 14 1.1 2.9L23 18l-2.9 1.1L19 22l-1.1-2.9L15 18l2.9-1.1L19 14Z" /></>,
+    sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></>,
     trash: <><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" /></>,
     upload: <><path d="M12 16V4m-4 4 4-4 4 4" /><path d="M20 16.5v2A1.5 1.5 0 0 1 18.5 20h-13A1.5 1.5 0 0 1 4 18.5v-2" /></>,
     warning: <><path d="M10.3 3.9 2.5 17.4A1.8 1.8 0 0 0 4.1 20h15.8a1.8 1.8 0 0 0 1.6-2.6L13.7 3.9a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4m0 3h.01" /></>,
@@ -43,16 +48,16 @@ function Brand({ compact = false }) {
   return (
     <a className={`brand${compact ? ' brand-compact' : ''}`} href="/" aria-label="Folio home">
       <span className="brand-mark">
-        <Icon name="book" size={19} strokeWidth={2} />
+        <Icon name="sparkle" size={19} strokeWidth={2} />
       </span>
       {!compact && <span className="brand-name">folio<span>.</span></span>}
     </a>
   )
 }
 
-function Avatar({ user, small = false }) {
+function Avatar({ user }) {
   const initials = (user?.name || user?.email || 'U').trim().slice(0, 1).toUpperCase()
-  return <span className={`avatar${small ? ' avatar-small' : ''}`} aria-hidden="true">{initials}</span>
+  return <span className="avatar" aria-hidden="true">{initials}</span>
 }
 
 function ErrorBanner({ children, onDismiss }) {
@@ -68,7 +73,7 @@ function ErrorBanner({ children, onDismiss }) {
 
 function AuthPage({ mode, onNavigate, onAuthenticated, notice, authError }) {
   const isRegister = mode === 'register'
-  const [form, setForm] = useState({ name: '', email: '', password: '' })
+  const [form, setForm] = useState({ name: '', username: '', email: '', password: '' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -79,9 +84,9 @@ function AuthPage({ mode, onNavigate, onAuthenticated, notice, authError }) {
     try {
       if (isRegister) {
         await api.register(form)
-        onNavigate('/login', { notice: 'Your account is ready. Sign in to get started.' })
+        onNavigate('/login', { notice: 'Your account is ready. Sign in with your username.' })
       } else {
-        const result = await api.login({ email: form.email, password: form.password })
+        const result = await api.login({ username: form.username, password: form.password })
         onAuthenticated(result.user)
       }
     } catch (requestError) {
@@ -126,10 +131,25 @@ function AuthPage({ mode, onNavigate, onAuthenticated, notice, authError }) {
                 <input autoComplete="name" name="name" placeholder="e.g. Alex Morgan" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} required />
               </label>
             )}
-            <label className="field">
-              <span>Email address</span>
-              <input autoComplete="email" name="email" type="email" placeholder="you@example.com" value={form.email} onChange={event => setForm({ ...form, email: event.target.value })} required />
-            </label>
+            {isRegister ? (
+              <>
+                <label className="field">
+                  <span>Username</span>
+                  <input autoComplete="username" name="username" placeholder="e.g. alex_morgan" value={form.username} onChange={event => setForm({ ...form, username: event.target.value })} minLength={3} maxLength={30} pattern="[A-Za-z0-9_]+" required />
+                  <small className="field-hint">3–30 characters; letters, numbers, and underscores.</small>
+                </label>
+                <label className="field">
+                  <span>Email address</span>
+                  <input autoComplete="email" name="email" type="email" placeholder="you@example.com" value={form.email} onChange={event => setForm({ ...form, email: event.target.value })} required />
+                </label>
+              </>
+            ) : (
+              <label className="field">
+                <span>Username</span>
+                <input autoComplete="username" name="username" placeholder="Your username" value={form.username} onChange={event => setForm({ ...form, username: event.target.value })} required />
+                <small className="field-hint">Existing accounts can also sign in with email.</small>
+              </label>
+            )}
             <label className="field">
               <span>Password</span>
               <input autoComplete={isRegister ? 'new-password' : 'current-password'} name="password" type="password" placeholder={isRegister ? 'Choose a password' : 'Your password'} value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} required />
@@ -151,42 +171,77 @@ function AuthPage({ mode, onNavigate, onAuthenticated, notice, authError }) {
   )
 }
 
-function ChatRow({ chat, active, onClick }) {
+function ChatRow({ chat, active, menuOpen, menuPosition, menuRef, menuTriggerRef, onClick, onMenuToggle, onRename, onDelete }) {
   return (
-    <button className={`chat-row${active ? ' is-active' : ''}`} type="button" onClick={onClick} title={chat.title}>
-      <Icon name="message" size={16} />
-      <span>{chat.title || 'New conversation'}</span>
-    </button>
+    <div className={`chat-row-wrap${active ? ' is-active' : ''}`}>
+      <button className="chat-row" type="button" onClick={onClick} title={chat.title}>
+        <Icon name="message" size={16} />
+        <span>{chat.title || 'New conversation'}</span>
+      </button>
+      <button ref={menuTriggerRef} className="icon-button chat-menu-toggle" type="button" onClick={onMenuToggle} aria-label={`Options for ${chat.title || 'conversation'}`} aria-expanded={menuOpen}>
+        <Icon name="more" size={17} />
+      </button>
+      {menuOpen && createPortal(
+        <div ref={menuRef} className="chat-actions-menu" style={menuPosition}>
+          <button type="button" onClick={onRename}>Rename</button>
+          <button type="button" onClick={onDelete}>Delete</button>
+        </div>,
+        document.body,
+      )}
+    </div>
   )
 }
 
-function DocumentRow({ document, selected, onToggle }) {
+function DocumentRow({ document, index }) {
   const extension = document.filename?.split('.').pop()?.toLowerCase()
-  return (
-    <label className={`document-row${selected ? ' is-selected' : ''}`}>
+  const canOpen = document.status === 'ready' && document.url
+  const content = <>
+      <span className="document-number">{index + 1}</span>
       <span className={`file-type ${extension === 'pdf' ? 'file-pdf' : 'file-text'}`}>{extension === 'pdf' ? 'PDF' : 'TXT'}</span>
       <span className="document-name" title={document.filename}>{document.filename}</span>
-      {document.status === 'ready' && <input type="checkbox" checked={selected} onChange={onToggle} aria-label={`Use ${document.filename} as a source`} />}
       {document.status !== 'ready' && <span className="document-status">{document.status}</span>}
-    </label>
-  )
+      {canOpen && <Icon name="arrow" size={14} className="document-open-icon" />}
+    </>
+  return canOpen
+    ? <a className="document-row document-row-open" href={document.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${document.filename} in a new tab`}>{content}</a>
+    : <div className="document-row" aria-disabled="true">{content}</div>
 }
 
 function MessageBubble({ message }) {
   const isUser = message.role === 'user'
+  const citedSources = []
+  const answerContent = (isUser ? '' : message.content || '').replace(
+    /^[ \t]*\[(.+),[ \t]*Page[ \t\u00a0\u202f]+(\d+)\][ \t]*\r?$/gim,
+    (_citation, filename, page) => {
+      citedSources.push({ filename: filename.trim(), page_number: Number(page) })
+      return ''
+    },
+  ).replace(/\n{3,}/g, '\n\n')
+  const sources = isUser ? [] : [...new Map([...citedSources, ...(message.sources || [])]
+    .filter(source => source.filename)
+    .map(source => {
+      const filename = source.filename.trim()
+      const normalized = { ...source, filename }
+      return [`${filename.toLowerCase()}:${source.page_number ?? ''}`, normalized]
+    })).values()]
   return (
     <article className={`message message-${isUser ? 'user' : 'assistant'}`}>
       {!isUser && <div className="assistant-avatar"><Icon name="sparkle" size={16} /></div>}
       <div className="message-body">
         {!isUser && <span className="message-label">Folio</span>}
-        <div className="message-content">{message.content}</div>
-        {message.sources?.length > 0 && (
-          <div className="message-sources">
-            <span>From your documents</span>
-            <div>{message.sources.map((source, index) => (
-              <span className="source-citation" key={`${source.document_id}-${source.page_number}-${index}`}>
+        {message.streaming && !message.content
+          ? <div className="thinking-indicator"><span /><span /><span /></div>
+          : <div className={`message-content${isUser ? ' message-plain' : ' message-markdown'}`}>
+              {isUser ? message.content : <ReactMarkdown>{answerContent}</ReactMarkdown>}
+            </div>}
+        {sources.length > 0 && (
+          <div className="message-sources" aria-label="Answer sources">
+            <span className="message-source-label">Sources</span>
+            <div>{sources.map(source => (
+              <span className="source-citation" key={`${source.document_id ?? source.filename}-${source.page_number ?? ''}`}>
                 <Icon name="document" size={13} />
-                {source.filename}{source.page_number ? ` · p. ${source.page_number}` : ''}
+                <span className="source-filename">{source.filename}</span>
+                {source.page_number && <span className="source-page">Page {source.page_number}</span>}
               </span>
             ))}</div>
           </div>
@@ -196,13 +251,6 @@ function MessageBubble({ message }) {
   )
 }
 
-function formatTime(value) {
-  if (!value) return ''
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date)
-}
-
 function Dashboard({ user, onLogout }) {
   const [chats, setChats] = useState([])
   const [chatsHaveMore, setChatsHaveMore] = useState(false)
@@ -210,9 +258,9 @@ function Dashboard({ user, onLogout }) {
   const [messages, setMessages] = useState([])
   const [messagesHaveMore, setMessagesHaveMore] = useState(false)
   const [documents, setDocuments] = useState([])
-  const [selectedDocuments, setSelectedDocuments] = useState(new Set())
   const [question, setQuestion] = useState('')
   const [error, setError] = useState('')
+  const [theme, setTheme] = useState(() => localStorage.getItem('folio-theme') === 'dark' ? 'dark' : 'light')
   const [loading, setLoading] = useState(true)
   const [loadingChat, setLoadingChat] = useState(false)
   const [loadingMoreChats, setLoadingMoreChats] = useState(false)
@@ -221,15 +269,116 @@ function Dashboard({ user, onLogout }) {
   const [uploading, setUploading] = useState(false)
   const [logoutBusy, setLogoutBusy] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
+  const [openChatMenuId, setOpenChatMenuId] = useState(null)
+  const [chatMenuPosition, setChatMenuPosition] = useState({ top: 0, left: 0 })
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [sourceNotice, setSourceNotice] = useState('')
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 720px)').matches)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [documentsCollapsed, setDocumentsCollapsed] = useState(false)
+  const [documentsOpen, setDocumentsOpen] = useState(false)
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const savedWidth = Number(localStorage.getItem('folio-sidebar-width'))
+    return savedWidth >= 220 && savedWidth <= 380 ? savedWidth : window.innerWidth <= 1120 ? 244 : 276
+  })
+  const [documentsWidth, setDocumentsWidth] = useState(() => {
+    const savedWidth = Number(localStorage.getItem('folio-documents-width'))
+    return savedWidth >= 220 && savedWidth <= 380 ? savedWidth : window.innerWidth <= 900 ? 226 : window.innerWidth <= 1120 ? 240 : 268
+  })
   const fileInputRef = useRef(null)
   const messageEndRef = useRef(null)
+  const chatMenuRef = useRef(null)
+  const chatMenuTriggerRef = useRef(null)
+  const resizingPanelRef = useRef(null)
   const chatRequestId = useRef(0)
 
   const activeChat = useMemo(() => chats.find(chat => chat.id === activeChatId) || null, [chats, activeChatId])
   const readyDocuments = useMemo(() => documents.filter(document => document.status === 'ready'), [documents])
+
+  useEffect(() => {
+    localStorage.setItem('folio-theme', theme)
+  }, [theme])
+
+  useEffect(() => {
+    localStorage.setItem('folio-sidebar-width', String(sidebarWidth))
+  }, [sidebarWidth])
+
+  useEffect(() => {
+    localStorage.setItem('folio-documents-width', String(documentsWidth))
+  }, [documentsWidth])
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(max-width: 720px)')
+    const updateViewportMode = event => {
+      setIsMobile(event.matches)
+      if (!event.matches) {
+        setSidebarOpen(false)
+        setDocumentsOpen(false)
+      }
+    }
+    mediaQuery.addEventListener('change', updateViewportMode)
+    return () => mediaQuery.removeEventListener('change', updateViewportMode)
+  }, [])
+
+  useEffect(() => {
+    function resizePanel(event) {
+      const maxWidth = Math.min(380, Math.max(220, window.innerWidth * .32))
+      if (resizingPanelRef.current === 'sidebar') {
+        setSidebarWidth(Math.min(maxWidth, Math.max(220, event.clientX)))
+      } else if (resizingPanelRef.current === 'documents') {
+        setDocumentsWidth(Math.min(maxWidth, Math.max(220, window.innerWidth - event.clientX)))
+      }
+    }
+
+    function stopResizing() {
+      resizingPanelRef.current = null
+      document.body.classList.remove('resizing-panels')
+    }
+
+    function clampPanelWidths() {
+      const maxWidth = Math.min(380, Math.max(220, window.innerWidth * .32))
+      setSidebarWidth(width => Math.min(width, maxWidth))
+      setDocumentsWidth(width => Math.min(width, maxWidth))
+    }
+
+    clampPanelWidths()
+    window.addEventListener('pointermove', resizePanel)
+    window.addEventListener('pointerup', stopResizing)
+    window.addEventListener('pointercancel', stopResizing)
+    window.addEventListener('resize', clampPanelWidths)
+    return () => {
+      window.removeEventListener('pointermove', resizePanel)
+      window.removeEventListener('pointerup', stopResizing)
+      window.removeEventListener('pointercancel', stopResizing)
+      window.removeEventListener('resize', clampPanelWidths)
+      stopResizing()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (openChatMenuId === null) return undefined
+
+    function dismissMenu(event) {
+      if (chatMenuRef.current?.contains(event.target) || chatMenuTriggerRef.current?.contains(event.target)) return
+      setOpenChatMenuId(null)
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') setOpenChatMenuId(null)
+    }
+
+    document.addEventListener('pointerdown', dismissMenu)
+    document.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('resize', dismissMenu)
+    window.addEventListener('scroll', dismissMenu, true)
+    return () => {
+      document.removeEventListener('pointerdown', dismissMenu)
+      document.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('resize', dismissMenu)
+      window.removeEventListener('scroll', dismissMenu, true)
+    }
+  }, [openChatMenuId])
 
   useEffect(() => {
     let cancelled = false
@@ -257,7 +406,6 @@ function Dashboard({ user, onLogout }) {
         setMessages(chatResult.messages || [])
         setMessagesHaveMore(chatResult.has_more)
         setDocuments(docResult || [])
-        setSelectedDocuments(new Set((docResult || []).filter(doc => doc.status === 'ready').map(doc => doc.id)))
       })
       .catch(requestError => {
         if (requestId === chatRequestId.current) setError(requestError.message)
@@ -272,15 +420,45 @@ function Dashboard({ user, onLogout }) {
   }, [messages, sending])
 
   function selectChat(chatId) {
+    setOpenChatMenuId(null)
+    setSidebarOpen(false)
+    setDocumentsOpen(false)
     if (chatId !== activeChatId) {
       setMessages([])
       setDocuments([])
-      setSelectedDocuments(new Set())
       setLoadingChat(true)
       setError('')
       setActiveChatId(chatId)
     }
-    setSidebarOpen(false)
+  }
+
+  function toggleSidebar() {
+    if (isMobile) setSidebarOpen(true)
+    else setSidebarCollapsed(current => !current)
+  }
+
+  function toggleDocumentsPanel() {
+    if (isMobile) setDocumentsOpen(true)
+    else setDocumentsCollapsed(current => !current)
+  }
+
+  function startPanelResize(panel, event) {
+    if (event.button !== 0) return
+    event.preventDefault()
+    resizingPanelRef.current = panel
+    document.body.classList.add('resizing-panels')
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function resizePanelWithKeyboard(panel, event) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    const direction = event.key === 'ArrowRight' ? 1 : -1
+    const multiplier = panel === 'sidebar' ? direction : -direction
+    const maxWidth = Math.min(380, Math.max(220, window.innerWidth * .32))
+    const updateWidth = width => Math.min(maxWidth, Math.max(220, width + multiplier * 12))
+    if (panel === 'sidebar') setSidebarWidth(updateWidth)
+    else setDocumentsWidth(updateWidth)
   }
 
   async function createChat() {
@@ -344,7 +522,6 @@ function Dashboard({ user, onLogout }) {
       await api.uploadDocuments(activeChatId, files)
       const updatedDocuments = await api.getDocuments(activeChatId)
       setDocuments(updatedDocuments)
-      setSelectedDocuments(new Set(updatedDocuments.filter(doc => doc.status === 'ready').map(doc => doc.id)))
       setSourceNotice(`${files.length} ${files.length === 1 ? 'document is' : 'documents are'} ready to use.`)
       window.setTimeout(() => setSourceNotice(''), 4000)
     } catch (requestError) {
@@ -369,26 +546,39 @@ function Dashboard({ user, onLogout }) {
       setError('Upload a PDF or text file before asking a question.')
       return
     }
-    if (!selectedDocuments.size) {
-      setError('Select at least one document to use as a source.')
+    const documentMatch = text.match(/\b(?:document|doc)\s*#?\s*(\d+)\b/i)
+    const requestedDocument = documentMatch ? documents[Number(documentMatch[1]) - 1] : null
+    if (documentMatch && !requestedDocument) {
+      setError(`There is no document ${documentMatch[1]} in this conversation.`)
+      return
+    }
+    if (requestedDocument && requestedDocument.status !== 'ready') {
+      setError(`Document ${documentMatch[1]} is not ready yet. Try again once it has finished processing.`)
       return
     }
     setError('')
     setQuestion('')
     setSending(true)
     const temporaryId = `pending-${Date.now()}`
-    setMessages(current => [...current, { id: temporaryId, role: 'user', content: text, created_at: new Date().toISOString() }])
+    const assistantTemporaryId = `${temporaryId}-assistant`
+    setMessages(current => [
+      ...current,
+      { id: temporaryId, role: 'user', content: text, created_at: new Date().toISOString() },
+      { id: assistantTemporaryId, role: 'assistant', content: '', sources: [], streaming: true },
+    ])
     try {
-      const result = await api.ask(activeChatId, text, Array.from(selectedDocuments))
+      const result = await api.ask(activeChatId, text, requestedDocument ? [requestedDocument.id] : null, (_token, answer) => {
+        setMessages(current => current.map(message => message.id === assistantTemporaryId ? { ...message, content: answer, streaming: true } : message))
+      })
       setMessages(current => [
-        ...current.filter(message => message.id !== temporaryId),
-        result.user_message,
-        { ...result.assistant_message, sources: result.sources || [] },
+        ...current.filter(message => message.id !== temporaryId && message.id !== assistantTemporaryId),
+        { id: result.user_message_id, role: 'user', content: text, created_at: new Date().toISOString() },
+        { id: result.assistant_message_id, role: 'assistant', content: result.answer, sources: result.sources || [], created_at: new Date().toISOString() },
       ])
       setChats(current => current.map(chat => chat.id === activeChatId ? { ...chat, title: result.chat_title, updated_at: new Date().toISOString() } : chat))
       setChats(current => [...current].sort((first, second) => new Date(second.updated_at || 0) - new Date(first.updated_at || 0)))
     } catch (requestError) {
-      setMessages(current => current.filter(message => message.id !== temporaryId))
+      setMessages(current => current.filter(message => message.id !== temporaryId && message.id !== assistantTemporaryId))
       setQuestion(text)
       setError(requestError.message)
     } finally {
@@ -396,21 +586,34 @@ function Dashboard({ user, onLogout }) {
     }
   }
 
-  function toggleDocument(documentId) {
-    setSelectedDocuments(current => {
-      const next = new Set(current)
-      if (next.has(documentId)) {
-        if (next.size === 1) {
-          setError('Keep at least one document selected as a source.')
-          return current
-        }
-        next.delete(documentId)
-      } else {
-        next.add(documentId)
+  async function renameChat(chat) {
+    setOpenChatMenuId(null)
+    const title = window.prompt('Rename conversation', chat.title || '')
+    if (title === null || !title.trim()) return
+    try {
+      const updatedChat = await api.updateChat(chat.id, title.trim())
+      setChats(current => current.map(item => item.id === chat.id ? updatedChat : item))
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
+  async function deleteChat(chat) {
+    setOpenChatMenuId(null)
+    if (!window.confirm(`Delete "${chat.title || 'this conversation'}" and its documents? This cannot be undone.`)) return
+    try {
+      await api.deleteChat(chat.id)
+      const remainingChats = chats.filter(item => item.id !== chat.id)
+      setChats(remainingChats)
+      if (chat.id === activeChatId) {
+        setMessages([])
+        setDocuments([])
+        setActiveChatId(remainingChats[0]?.id ?? null)
+        setLoadingChat(Boolean(remainingChats[0]))
       }
-      setError('')
-      return next
-    })
+    } catch (requestError) {
+      setError(requestError.message)
+    }
   }
 
   async function handleLogout() {
@@ -433,9 +636,9 @@ function Dashboard({ user, onLogout }) {
   }
 
   return (
-    <main className="workspace">
-      {sidebarOpen && <button type="button" className="mobile-scrim" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
-      <aside className={`sidebar${sidebarOpen ? ' sidebar-open' : ''}`}>
+    <main className="workspace" data-theme={theme} style={{ '--sidebar-width': `${sidebarWidth}px`, '--documents-width': `${documentsWidth}px` }}>
+      {(sidebarOpen || documentsOpen) && <button type="button" className="mobile-scrim" aria-label="Close panels" onClick={() => { setSidebarOpen(false); setDocumentsOpen(false) }} />}
+      <aside className={`sidebar${sidebarOpen ? ' sidebar-open' : ''}${sidebarCollapsed && !isMobile ? ' sidebar-collapsed' : ''}`}>
         <div className="sidebar-header">
           <Brand />
           <button type="button" className="icon-button sidebar-close" aria-label="Close navigation" onClick={() => setSidebarOpen(false)}><Icon name="close" /></button>
@@ -445,24 +648,13 @@ function Dashboard({ user, onLogout }) {
         </button>
 
         <div className="sidebar-section">
-          <div className="section-heading"><span>YOUR LIBRARY</span><span className="section-count">{documents.length || ''}</span></div>
+          <div className="section-heading"><span>DOCUMENTS</span><span className="section-count">{documents.length || ''}</span></div>
           <div className="sidebar-library">
             <button type="button" className="library-link" onClick={() => fileInputRef.current?.click()} disabled={!activeChatId || uploading}>
-              <span className="library-icon"><Icon name="document" size={16} /></span>
+              <span className="library-icon"><Icon name="upload" size={16} /></span>
               <span>{uploading ? 'Adding files…' : 'Add documents'}</span>
               {!activeChatId && <span className="library-hint">Start a chat</span>}
             </button>
-            {documents.length > 0 && (
-              <div className="sidebar-documents">
-                {documents.slice(0, 4).map(document => (
-                  <div className="sidebar-document" key={document.id}>
-                    <span className={`mini-file ${document.filename?.toLowerCase().endsWith('.pdf') ? 'mini-pdf' : 'mini-txt'}`}>{document.filename?.toLowerCase().endsWith('.pdf') ? 'P' : 'T'}</span>
-                    <span title={document.filename}>{document.filename}</span>
-                  </div>
-                ))}
-                {documents.length > 4 && <span className="more-documents">+{documents.length - 4} more in this chat</span>}
-              </div>
-            )}
           </div>
         </div>
 
@@ -471,47 +663,94 @@ function Dashboard({ user, onLogout }) {
           <div className="chat-list">
             {loading && chats.length === 0 && <div className="sidebar-loading"><span className="spinner spinner-small" /> Loading conversations</div>}
             {!loading && !chats.length && <p className="sidebar-empty">Your conversations will appear here.</p>}
-            {chats.map(chat => <ChatRow key={chat.id} chat={chat} active={chat.id === activeChatId} onClick={() => selectChat(chat.id)} />)}
+            {chats.map(chat => <ChatRow
+              key={chat.id}
+              chat={chat}
+              active={chat.id === activeChatId}
+              menuOpen={openChatMenuId === chat.id}
+              menuPosition={chatMenuPosition}
+              menuRef={chatMenuRef}
+              menuTriggerRef={openChatMenuId === chat.id ? chatMenuTriggerRef : null}
+              onClick={() => selectChat(chat.id)}
+              onMenuToggle={event => {
+                if (openChatMenuId === chat.id) {
+                  setOpenChatMenuId(null)
+                  return
+                }
+                const bounds = event.currentTarget.getBoundingClientRect()
+                const menuHeight = 84
+                const top = window.innerHeight - bounds.bottom < menuHeight + 12
+                  ? Math.max(8, bounds.top - menuHeight - 6)
+                  : bounds.bottom + 6
+                const left = Math.min(window.innerWidth - 156, Math.max(8, bounds.right - 144))
+                setChatMenuPosition({ top, left })
+                setOpenChatMenuId(chat.id)
+              }}
+              onRename={() => renameChat(chat)}
+              onDelete={() => deleteChat(chat)}
+            />)}
             {chatsHaveMore && <button className="load-more-chats" type="button" onClick={loadMoreChats} disabled={loadingMoreChats}>{loadingMoreChats ? 'Loading…' : 'Load more conversations'}</button>}
           </div>
         </div>
 
         <div className="sidebar-bottom">
-          <div className="privacy-note"><span className="privacy-mark"><Icon name="book" size={15} /></span><span>Built around your documents.<br /><strong>Answers with context.</strong></span></div>
           <div className="profile-wrap">
             {profileOpen && (
               <div className="profile-menu">
-                <div className="profile-menu-user"><Avatar user={user} small /><div><strong>{user.name}</strong><span>{user.email}</span></div></div>
+                <div className="profile-menu-user"><div><strong>{user.name}</strong><span>{user.email}</span></div></div>
                 <button type="button" onClick={handleLogout} disabled={logoutBusy}><Icon name="logout" size={16} />{logoutBusy ? 'Signing out…' : 'Sign out'}</button>
               </div>
             )}
             <button type="button" className={`profile-button${profileOpen ? ' profile-active' : ''}`} onClick={() => setProfileOpen(open => !open)} aria-expanded={profileOpen}>
               <Avatar user={user} />
-              <span className="profile-copy"><strong>{user.name}</strong><span>{user.email}</span></span>
+              <span className="profile-copy"><strong>{user.name}</strong><span>{user.username ? `@${user.username}` : user.email}</span></span>
               <Icon name="chevron" size={16} className="profile-chevron" />
             </button>
           </div>
         </div>
       </aside>
 
+      {!isMobile && !sidebarCollapsed && <div
+        className="panel-resizer sidebar-resizer"
+        role="separator"
+        aria-label="Resize navigation panel"
+        aria-orientation="vertical"
+        aria-valuemin={220}
+        aria-valuemax={Math.min(380, Math.max(220, window.innerWidth * .32))}
+        aria-valuenow={Math.round(sidebarWidth)}
+        tabIndex={0}
+        onPointerDown={event => startPanelResize('sidebar', event)}
+        onKeyDown={event => resizePanelWithKeyboard('sidebar', event)}
+      />}
+
       <section className="main-panel" onDragOver={event => { event.preventDefault(); setDragging(true) }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false) }} onDrop={handleDrop}>
         <header className="topbar">
-          <button type="button" className="icon-button mobile-menu-button" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Icon name="menu" /></button>
-          <div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-slash">/</span><strong>{activeChat?.title || 'New conversation'}</strong></div>
-          <div className="topbar-right"><span className="secure-label"><span /> Private workspace</span><Avatar user={user} small /></div>
+          <div className="topbar-leading">
+            <button type="button" className="icon-button sidebar-toggle-button" aria-label={isMobile ? 'Open navigation' : sidebarCollapsed ? 'Show navigation panel' : 'Hide navigation panel'} aria-expanded={isMobile ? sidebarOpen : !sidebarCollapsed} title={isMobile ? 'Open navigation' : sidebarCollapsed ? 'Show navigation panel' : 'Hide navigation panel'} onClick={toggleSidebar}><Icon name="menu" /></button>
+            <span className="topbar-divider" aria-hidden="true" />
+            <div className="topbar-heading">
+              <span className="topbar-heading-mark"><Icon name="sparkle" size={16} /></span>
+              <div><span className="topbar-eyebrow">FOLIO · DOCUMENT INTELLIGENCE</span><strong>Ask your library</strong></div>
+            </div>
+          </div>
+          <div className="topbar-right">
+            <span className={`assistant-status${sending ? ' is-busy' : ''}`} role="status" aria-live="polite">
+              <span />
+              {sending
+                ? 'Writing answer'
+                : readyDocuments.length
+                  ? `${readyDocuments.length} source${readyDocuments.length === 1 ? '' : 's'} ready`
+                  : activeChat ? 'Add documents to begin' : 'Ready when you are'}
+            </span>
+            <button type="button" className="icon-button panel-toggle-button" aria-label={isMobile ? 'Open sources' : documentsCollapsed ? 'Show sources panel' : 'Hide sources panel'} aria-expanded={isMobile ? documentsOpen : !documentsCollapsed} title={isMobile ? 'Open sources' : documentsCollapsed ? 'Show sources panel' : 'Hide sources panel'} onClick={toggleDocumentsPanel}><Icon name="book" size={17} /></button>
+            <button type="button" className="icon-button theme-toggle" onClick={() => setTheme(current => current === 'dark' ? 'light' : 'dark')} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>
+              <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} />
+            </button>
+          </div>
         </header>
 
         <div className="workspace-content">
           <section className="conversation-column">
-            <div className="conversation-heading">
-              <div>
-                <span className="conversation-kicker">{activeChat ? 'YOUR READING SPACE' : 'A CLEARER WAY TO READ'}</span>
-                <h1>{activeChat?.title || 'What would you like to understand?'}</h1>
-                <p>{activeChat ? 'Ask a question and Folio will look through your selected documents.' : 'Start a conversation, then add the documents you want to explore.'}</p>
-              </div>
-              {activeChat && <span className="chat-date">{formatTime(activeChat.updated_at || activeChat.created_at)}</span>}
-            </div>
-
             <ErrorBanner onDismiss={() => setError('')}>{error}</ErrorBanner>
 
             <div className={`conversation-body${dragging ? ' conversation-dragging' : ''}`}>
@@ -534,14 +773,12 @@ function Dashboard({ user, onLogout }) {
                   <div className="empty-chat-icon"><Icon name={documents.length ? 'sparkle' : 'document'} size={22} /></div>
                   <h2>{documents.length ? 'Your documents are ready.' : 'First, bring something to read.'}</h2>
                   <p>{documents.length ? 'Ask about a detail, a concept, or how ideas connect across your files.' : 'Add a PDF or plain text file to give this conversation its context.'}</p>
-                  {!documents.length && <button type="button" className="button button-secondary" onClick={() => fileInputRef.current?.click()} disabled={uploading}><Icon name="upload" size={16} />{uploading ? 'Adding files…' : 'Choose documents'}</button>}
                   {documents.length > 0 && <div className="suggestion-list"><button type="button" onClick={() => setQuestion('Give me a concise overview of these documents.')}>Give me a concise overview</button><button type="button" onClick={() => setQuestion('What are the most important ideas in these documents?')}>What are the key ideas?</button></div>}
                 </div>
               ) : (
                 <div className="message-list">
                   {messagesHaveMore && <button className="load-older" type="button" onClick={loadOlderMessages} disabled={loadingOlderMessages}>{loadingOlderMessages ? <><span className="spinner spinner-small" /> Loading earlier messages…</> : '↑  Load earlier messages'}</button>}
                   {messages.map(message => <MessageBubble key={message.id} message={message} />)}
-                  {sending && <div className="message message-assistant"><div className="assistant-avatar"><Icon name="sparkle" size={16} /></div><div className="thinking-indicator"><span /><span /><span /></div></div>}
                   <div ref={messageEndRef} />
                 </div>
               )}
@@ -552,7 +789,7 @@ function Dashboard({ user, onLogout }) {
               <form className="composer" onSubmit={sendQuestion}>
                 <textarea value={question} onChange={event => setQuestion(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendQuestion(event) } }} placeholder={readyDocuments.length ? 'Ask something about your documents…' : 'Add a document to start asking questions…'} aria-label="Ask a question about your documents" rows={2} disabled={!activeChat || sending} />
                 <div className="composer-footer">
-                  <div className="composer-hint"><Icon name="book" size={14} /><span>{selectedDocuments.size || 0} of {readyDocuments.length} sources selected</span></div>
+                  <div className="composer-hint"><Icon name="book" size={14} /><span>{readyDocuments.length ? `Using all ${readyDocuments.length} ready document${readyDocuments.length === 1 ? '' : 's'} · mention “document 2” to focus` : 'Add a document to begin'}</span></div>
                   <div className="composer-actions">
                     <span className="enter-hint">↵ to send</span>
                     <button className="send-button" type="submit" aria-label="Send question" disabled={!activeChat || !question.trim() || sending || !readyDocuments.length}><Icon name="send" size={17} /></button>
@@ -563,34 +800,36 @@ function Dashboard({ user, onLogout }) {
             </div>
           </section>
 
-          <aside className="documents-panel">
+          {!isMobile && !documentsCollapsed && <div
+            className="panel-resizer documents-resizer"
+            role="separator"
+            aria-label="Resize sources panel"
+            aria-orientation="vertical"
+            aria-valuemin={220}
+            aria-valuemax={Math.min(380, Math.max(220, window.innerWidth * .32))}
+            aria-valuenow={Math.round(documentsWidth)}
+            tabIndex={0}
+            onPointerDown={event => startPanelResize('documents', event)}
+            onKeyDown={event => resizePanelWithKeyboard('documents', event)}
+          />}
+          <aside className={`documents-panel${documentsCollapsed && !isMobile ? ' documents-collapsed' : ''}${documentsOpen && isMobile ? ' documents-open' : ''}`}>
             <div className="documents-panel-heading">
               <div><span className="panel-kicker">THIS CONVERSATION</span><h2>Sources <span>{documents.length}</span></h2></div>
-              <button className="icon-button add-document-button" type="button" onClick={() => fileInputRef.current?.click()} disabled={!activeChat || uploading} aria-label="Add a document"><Icon name="plus" size={18} /></button>
+              <button type="button" className="icon-button mobile-panel-close" aria-label="Close sources" onClick={() => setDocumentsOpen(false)}><Icon name="close" /></button>
             </div>
-            <p className="documents-intro">Choose which documents Folio should use to answer.</p>
+            <p className="documents-intro">All ready documents are included in answers.</p>
             {!activeChat ? (
               <div className="sources-empty"><Icon name="document" size={19} /><span>Start a conversation to add sources.</span></div>
             ) : !documents.length ? (
-              <button type="button" className="source-upload-card" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-                <span className="source-upload-icon"><Icon name="upload" size={18} /></span>
-                <strong>{uploading ? 'Adding your files…' : 'Add your first document'}</strong>
-                <span>PDF or TXT · Up to 10 MB</span>
-                {uploading && <span className="spinner spinner-small" />}
-              </button>
+              <div className="sources-empty"><Icon name="document" size={19} /><span>Use Add documents in the sidebar to upload files.</span></div>
             ) : (
-              <>
-                <div className="source-list">
-                  {documents.map(document => <DocumentRow key={document.id} document={document} selected={selectedDocuments.has(document.id)} onToggle={() => toggleDocument(document.id)} />)}
-                </div>
-                <button className="add-source-link" type="button" onClick={() => fileInputRef.current?.click()} disabled={uploading}><Icon name="plus" size={15} />{uploading ? 'Adding files…' : 'Add another document'}</button>
-                {readyDocuments.length > 0 && <div className="source-selection-note"><Icon name="check" size={14} /><span>{selectedDocuments.size} {selectedDocuments.size === 1 ? 'source' : 'sources'} included in answers</span></div>}
-              </>
+              <div className="source-list">
+                {documents.map((document, index) => <DocumentRow key={document.id} document={document} index={index} />)}
+              </div>
             )}
-            <div className="supported-files">
-              <div className="supported-heading"><Icon name="check" size={15} /><strong>Made for focused reading</strong></div>
-              <p>Only the documents you add are used to answer your questions.</p>
-              <div className="file-tags"><span>PDF</span><span>TXT</span><span>10 MB max</span></div>
+            <div className="source-guidance">
+              <span className="source-guidance-icon"><Icon name="sparkle" size={16} /></span>
+              <div><strong>Need one specific file?</strong><span>Mention “document 2” to focus your question.</span></div>
             </div>
           </aside>
         </div>

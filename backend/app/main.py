@@ -2,9 +2,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.db.database import engine, Base
 from app.db import models
+from app.db.migrations import ensure_usernames
 from app.routes import auth, chats, documents 
 
 Base.metadata.create_all(bind=engine)
+ensure_usernames(engine)
 
 app = FastAPI(title="Multi-Doc RAG API")
 
