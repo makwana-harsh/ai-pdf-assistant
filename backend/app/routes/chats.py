@@ -11,6 +11,10 @@ from app.services.vector_service import delete_local_index
 from app.db.models import Chat, Message, Document, Chunk, User
 from app.services.vector_service import search_chat_index
 from app.services.rag_service import generate_rag_answer
+import json
+from fastapi.responses import StreamingResponse
+from app.db.database import get_db, SessionLocal
+from app.services.rag_service import stream_rag_answer
 
 router = APIRouter(prefix="/chats", tags=["Chats"])
 
@@ -145,7 +149,7 @@ def ask_question(
 
     chat = get_user_chat(chat_id, current_user, db)
 
-    # 1. Determine allowed vector IDs (Single / Multiple / All docs in this chat)
+    # 1. Allowed vector IDs (Single / Multiple / All docs)
     allowed_vector_ids = None
     if body.document_ids:
         rows = (
@@ -158,12 +162,12 @@ def ask_question(
         if not allowed_vector_ids:
             raise HTTPException(status_code=400, detail="No indexed chunks found for selected documents")
 
-    # 2. Vector search via FAISS
+    # 2. Vector search via FAISS (k=10)
     matched_ids = search_chat_index(current_user.id, chat.id, question, allowed_vector_ids, k=10)
     if not matched_ids:
         raise HTTPException(status_code=400, detail="Please upload at least one document to this chat first")
 
-    # 3. Fetch matching chunks + filename + page_number from SQLite
+    # 3. Fetch chunks + filename + page_number
     chunk_rows = (
         db.query(Chunk, Document.filename, Document.id)
         .join(Document, Chunk.document_id == Document.id)
@@ -181,7 +185,7 @@ def ask_question(
     }
     sources = [chunk_map[vid] for vid in matched_ids if vid in chunk_map]
 
-    # 4. Fetch last 4 messages for follow-up context
+    # 4. Last 4 messages for follow-up context
     recent_msgs = (
         db.query(Message)
         .filter(Message.chat_id == chat.id)
@@ -191,34 +195,50 @@ def ask_question(
     )
     history = [{"role": m.role, "content": m.content} for m in reversed(recent_msgs)]
 
-    # 5. Generate AI answer
-    answer = generate_rag_answer(question, sources, history)
+    # 5. Stream tokens + save to SQLite after stream completes
+    def event_stream():
+        full_parts = []
+        try:
+            for token in stream_rag_answer(question, sources, history):
+                full_parts.append(token)
+                yield f"data: {json.dumps({'type': 'token', 'content': token})}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
+            return
 
-    # 6. Auto-title on 1st user message + save both messages
-    if chat.title == "New Chat":
-        if db.query(Message).filter(Message.chat_id == chat.id).count() == 0:
-            chat.title = question[:45] + ("..." if len(question) > 45 else "")
+        answer = "".join(full_parts)
+        stream_db = SessionLocal()
+        try:
+            chat_row = stream_db.query(Chat).filter(Chat.id == chat_id).first()
+            if chat_row.title == "New Chat":
+                if stream_db.query(Message).filter(Message.chat_id == chat_id).count() == 0:
+                    chat_row.title = question[:45] + ("..." if len(question) > 45 else "")
 
-    user_msg = Message(chat_id=chat.id, role="user", content=question)
-    ai_msg = Message(chat_id=chat.id, role="assistant", content=answer)
-    chat.updated_at = func.now()
-    db.add_all([user_msg, ai_msg])
-    db.commit()
-    db.refresh(user_msg)
-    db.refresh(ai_msg)
+            user_msg = Message(chat_id=chat_id, role="user", content=question)
+            ai_msg = Message(chat_id=chat_id, role="assistant", content=answer)
+            chat_row.updated_at = func.now()
+            stream_db.add_all([user_msg, ai_msg])
+            stream_db.commit()
+            stream_db.refresh(user_msg)
+            stream_db.refresh(ai_msg)
 
-    return {
-        "answer": answer,
-        "chat_title": chat.title,
-        "sources": [
-            {
-                "document_id": s["document_id"],
-                "filename": s["filename"],
-                "page_number": s["page_number"],
-                "snippet": s["chunk_text"][:150] + "...",
+            done_payload = {
+                "type": "done",
+                "chat_title": chat_row.title,
+                "sources": [
+                    {
+                        "document_id": s["document_id"],
+                        "filename": s["filename"],
+                        "page_number": s["page_number"],
+                        "snippet": s["chunk_text"][:150] + "...",
+                    }
+                    for s in sources
+                ],
+                "user_message_id": user_msg.id,
+                "assistant_message_id": ai_msg.id,
             }
-            for s in sources
-        ],
-        "user_message": user_msg,
-        "assistant_message": ai_msg,
-    }
+            yield f"data: {json.dumps(done_payload)}\n\n"
+        finally:
+            stream_db.close()
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
