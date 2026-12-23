@@ -99,27 +99,40 @@ function AuthPage({ mode, onNavigate, onAuthenticated, notice, authError }) {
   return (
     <main className="auth-page">
       <section className="auth-story">
-        <div className="auth-story-top"><Brand /></div>
+        <div className="auth-story-top">
+          <Brand />
+          <span className="auth-edition">A BETTER WAY TO READ</span>
+        </div>
         <div className="auth-story-content">
-          <span className="eyebrow"><span className="eyebrow-dot" /> YOUR DOCUMENTS, IN CONVERSATION</span>
-          <h1>Make sense of<br />what you <em>keep.</em></h1>
-          <p>Bring your PDFs and notes together. Ask better questions, find the details that matter, and keep the answers close to their sources.</p>
+          <span className="eyebrow"><span className="eyebrow-dot" /> YOUR PERSONAL RESEARCH SPACE</span>
+          <h1>Read between<br />the <em>pages.</em></h1>
+          <p>Turn the documents you already have into a library you can actually think with. Ask a question, follow the evidence, and keep moving.</p>
+          <div className="auth-preview" aria-hidden="true">
+            <div className="auth-preview-toolbar"><span /><span /><span /><i>FIELD NOTES&nbsp; / &nbsp;01</i></div>
+            <div className="auth-preview-page">
+              <span className="auth-preview-label">DOCUMENT SUMMARY</span>
+              <strong>Good ideas deserve<br />better questions.</strong>
+              <span className="auth-preview-line" /><span className="auth-preview-line" /><span className="auth-preview-line short" />
+              <div className="auth-preview-highlight"><span /> Three useful passages, ready to explore.</div>
+            </div>
+            <span className="auth-preview-stamp">F / 01</span>
+          </div>
           <div className="auth-note">
             <div className="auth-note-icon"><Icon name="document" size={19} /></div>
-            <div><strong>A quieter way to research</strong><span>Answers grounded in the files you choose.</span></div>
+            <div><strong>Your sources stay in view</strong><span>Every answer connects back to your files.</span></div>
             <Icon name="arrow" size={16} className="auth-note-arrow" />
           </div>
         </div>
-        <div className="auth-story-footer"><span>Thoughtful tools for the things you read.</span><span>© 2026 Folio</span></div>
+        <div className="auth-story-footer"><span>Make room for a better kind of reading.</span><span>© 2026 Folio</span></div>
       </section>
 
       <section className="auth-form-panel">
         <div className="auth-mobile-brand"><Brand /></div>
         <div className="auth-form-wrap">
           <div className="auth-heading">
-            <span className="auth-kicker">{isRegister ? 'A PLACE FOR YOUR READING' : 'WELCOME BACK'}</span>
-            <h2>{isRegister ? 'Create your account' : 'Good to see you again.'}</h2>
-            <p>{isRegister ? 'Start a workspace for the documents you want to understand.' : 'Sign in to pick up where you left off.'}</p>
+            <span className="auth-kicker">{isRegister ? 'GET YOUR SPACE STARTED' : 'YOUR LIBRARY IS WAITING'}</span>
+            <h2>{isRegister ? 'Make it yours.' : 'Pick up a good question.'}</h2>
+            <p>{isRegister ? 'Create an account to start making more of what you read.' : 'Sign in and get back to the ideas that matter.'}</p>
           </div>
           {notice && <div className="success-banner"><Icon name="check" size={17} />{notice}</div>}
           <ErrorBanner>{authError}</ErrorBanner>
@@ -442,6 +455,11 @@ function Dashboard({ user, onLogout }) {
     else setDocumentsCollapsed(current => !current)
   }
 
+  function openDocumentsPanel() {
+    if (isMobile) setDocumentsOpen(true)
+    else setDocumentsCollapsed(false)
+  }
+
   function startPanelResize(panel, event) {
     if (event.button !== 0) return
     event.preventDefault()
@@ -491,7 +509,15 @@ function Dashboard({ user, onLogout }) {
     setLoadingOlderMessages(true)
     try {
       const result = await api.getMessages(activeChatId, messages[0].id)
-      setMessages(current => [...result.messages, ...current])
+      setMessages(current => {
+        const existingIds = new Set(current.map(message => message.id))
+        const olderMessages = result.messages.filter(message => {
+          if (existingIds.has(message.id)) return false
+          existingIds.add(message.id)
+          return true
+        })
+        return [...olderMessages, ...current]
+      })
       setMessagesHaveMore(result.has_more)
     } catch (requestError) {
       setError(requestError.message)
@@ -643,16 +669,21 @@ function Dashboard({ user, onLogout }) {
           <Brand />
           <button type="button" className="icon-button sidebar-close" aria-label="Close navigation" onClick={() => setSidebarOpen(false)}><Icon name="close" /></button>
         </div>
+        <div className="sidebar-intro">
+          <span>YOUR WORKSPACE</span>
+          <strong>A library of your own.</strong>
+          <p>Bring your reading together and follow the ideas worth keeping.</p>
+        </div>
         <button className="button button-primary new-chat-button" type="button" onClick={createChat}>
           <Icon name="plus" size={17} /> New conversation <span className="shortcut">⌘ K</span>
         </button>
 
         <div className="sidebar-section">
-          <div className="section-heading"><span>DOCUMENTS</span><span className="section-count">{documents.length || ''}</span></div>
+          <div className="section-heading"><span>SOURCES</span><span className="section-count">{documents.length || ''}</span></div>
           <div className="sidebar-library">
-            <button type="button" className="library-link" onClick={() => fileInputRef.current?.click()} disabled={!activeChatId || uploading}>
-              <span className="library-icon"><Icon name="upload" size={16} /></span>
-              <span>{uploading ? 'Adding files…' : 'Add documents'}</span>
+            <button type="button" className="library-link" onClick={openDocumentsPanel}>
+              <span className="library-icon"><Icon name="book" size={16} /></span>
+              <span>View sources</span>
               {!activeChatId && <span className="library-hint">Start a chat</span>}
             </button>
           </div>
@@ -751,6 +782,13 @@ function Dashboard({ user, onLogout }) {
 
         <div className="workspace-content">
           <section className="conversation-column">
+            <div className="conversation-heading">
+              <div>
+                <span className="conversation-breadcrumb">YOUR LIBRARY <span>/</span> CONVERSATION</span>
+                <h1>{activeChat?.title || 'Start with a question.'}</h1>
+              </div>
+              <span className="conversation-mark"><Icon name="sparkle" size={18} /> GROUNDED IN YOUR FILES</span>
+            </div>
             <ErrorBanner onDismiss={() => setError('')}>{error}</ErrorBanner>
 
             <div className={`conversation-body${dragging ? ' conversation-dragging' : ''}`}>
@@ -773,6 +811,7 @@ function Dashboard({ user, onLogout }) {
                   <div className="empty-chat-icon"><Icon name={documents.length ? 'sparkle' : 'document'} size={22} /></div>
                   <h2>{documents.length ? 'Your documents are ready.' : 'First, bring something to read.'}</h2>
                   <p>{documents.length ? 'Ask about a detail, a concept, or how ideas connect across your files.' : 'Add a PDF or plain text file to give this conversation its context.'}</p>
+                  {!documents.length && <button type="button" className="button button-secondary sources-action" onClick={openDocumentsPanel}>Open sources to add a document</button>}
                   {documents.length > 0 && <div className="suggestion-list"><button type="button" onClick={() => setQuestion('Give me a concise overview of these documents.')}>Give me a concise overview</button><button type="button" onClick={() => setQuestion('What are the most important ideas in these documents?')}>What are the key ideas?</button></div>}
                 </div>
               ) : (
@@ -789,7 +828,7 @@ function Dashboard({ user, onLogout }) {
               <form className="composer" onSubmit={sendQuestion}>
                 <textarea value={question} onChange={event => setQuestion(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendQuestion(event) } }} placeholder={readyDocuments.length ? 'Ask something about your documents…' : 'Add a document to start asking questions…'} aria-label="Ask a question about your documents" rows={2} disabled={!activeChat || sending} />
                 <div className="composer-footer">
-                  <div className="composer-hint"><Icon name="book" size={14} /><span>{readyDocuments.length ? `Using all ${readyDocuments.length} ready document${readyDocuments.length === 1 ? '' : 's'} · mention “document 2” to focus` : 'Add a document to begin'}</span></div>
+                  <div className="composer-hint"><Icon name="book" size={14} /><span>{readyDocuments.length ? `Answers use all ${readyDocuments.length} ready source${readyDocuments.length === 1 ? '' : 's'}` : 'Add a document to begin'}</span></div>
                   <div className="composer-actions">
                     <span className="enter-hint">↵ to send</span>
                     <button className="send-button" type="submit" aria-label="Send question" disabled={!activeChat || !question.trim() || sending || !readyDocuments.length}><Icon name="send" size={17} /></button>
@@ -815,13 +854,14 @@ function Dashboard({ user, onLogout }) {
           <aside className={`documents-panel${documentsCollapsed && !isMobile ? ' documents-collapsed' : ''}${documentsOpen && isMobile ? ' documents-open' : ''}`}>
             <div className="documents-panel-heading">
               <div><span className="panel-kicker">THIS CONVERSATION</span><h2>Sources <span>{documents.length}</span></h2></div>
+              <button type="button" className="icon-button add-document-button" aria-label="Add documents" title="Add documents" onClick={() => fileInputRef.current?.click()} disabled={!activeChatId || uploading}><Icon name="plus" size={17} /></button>
               <button type="button" className="icon-button mobile-panel-close" aria-label="Close sources" onClick={() => setDocumentsOpen(false)}><Icon name="close" /></button>
             </div>
-            <p className="documents-intro">All ready documents are included in answers.</p>
+            <p className="documents-intro">Add PDF or TXT files up to 10 MB each. Ready sources ground your answers.</p>
             {!activeChat ? (
               <div className="sources-empty"><Icon name="document" size={19} /><span>Start a conversation to add sources.</span></div>
             ) : !documents.length ? (
-              <div className="sources-empty"><Icon name="document" size={19} /><span>Use Add documents in the sidebar to upload files.</span></div>
+              <div className="sources-empty"><Icon name="document" size={19} /><span>Your uploaded files will appear here. Add one to start asking questions.</span></div>
             ) : (
               <div className="source-list">
                 {documents.map((document, index) => <DocumentRow key={document.id} document={document} index={index} />)}
@@ -829,7 +869,7 @@ function Dashboard({ user, onLogout }) {
             )}
             <div className="source-guidance">
               <span className="source-guidance-icon"><Icon name="sparkle" size={16} /></span>
-              <div><strong>Need one specific file?</strong><span>Mention “document 2” to focus your question.</span></div>
+              <div><strong>Need one specific file?</strong><span>Mention “document 2” in your question to focus on it.</span></div>
             </div>
           </aside>
         </div>
