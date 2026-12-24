@@ -10,7 +10,7 @@ from typing import Optional
 from app.services.vector_service import delete_local_index
 from app.db.models import Chat, Message, Document, Chunk, User
 from app.services.vector_service import search_chat_index
-from app.services.rag_service import generate_rag_answer
+# from app.services.rag_service import generate_rag_answer
 import json
 from fastapi.responses import StreamingResponse
 from app.db.database import get_db, SessionLocal

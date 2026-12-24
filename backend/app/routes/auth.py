@@ -1,6 +1,10 @@
 from datetime import timedelta
+import re
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.database import get_db
@@ -21,11 +25,13 @@ COOKIE_OPTS = {
 
 class RegisterBody(BaseModel):
     name: str
+    username: str
     email: EmailStr
-    password: str
+    password: str = Field(min_length=8)
 
 class LoginBody(BaseModel):
-    email: EmailStr
+    username: Optional[str] = None
+    email: Optional[EmailStr] = None
     password: str
 
 def set_auth_cookies(response: Response, user_id: int):
@@ -36,21 +42,52 @@ def set_auth_cookies(response: Response, user_id: int):
 
 @router.post("/register")
 def register(body: RegisterBody, db: Session = Depends(get_db)):
-    if db.query(User).filter(User.email == body.email).first():
+    username = body.username.strip().lower()
+    if not re.fullmatch(r"[a-z0-9_]{3,30}", username):
+        raise HTTPException(status_code=422, detail="Username must be 3–30 letters, numbers, or underscores")
+    email = str(body.email).strip().lower()
+    if db.query(User).filter(func.lower(User.username) == username).first():
+        raise HTTPException(status_code=400, detail="Username already registered")
+    if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(status_code=400, detail="Email already registered")
-    user = User(name=body.name, email=body.email, password_hash=hash_password(body.password))
+    user = User(
+        name=body.name.strip(),
+        username=username,
+        email=email,
+        password_hash=hash_password(body.password),
+    )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Username or email already registered")
     db.refresh(user)
     return {"message": "User registered", "user_id": user.id}
 
 @router.post("/login")
 def login(body: LoginBody, response: Response, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == body.email).first()
+    identifier = (body.username or body.email or "").strip().lower()
+    if not identifier:
+        raise HTTPException(status_code=422, detail="Username or email is required")
+    user = db.query(User).filter(
+        or_(
+            func.lower(User.username) == identifier,
+            func.lower(User.email) == identifier,
+        )
+    ).first()
     if not user or not verify_password(body.password, user.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+        raise HTTPException(status_code=401, detail="Invalid username/email or password")
     set_auth_cookies(response, user.id)
-    return {"message": "Logged in", "user": {"id": user.id, "name": user.name, "email": user.email}}
+    return {
+        "message": "Logged in",
+        "user": {
+            "id": user.id,
+            "name": user.name,
+            "username": user.username,
+            "email": user.email,
+        },
+    }
 
 @router.post("/refresh")
 def refresh_token(request: Request, response: Response):
@@ -70,4 +107,9 @@ def logout(response: Response):
 
 @router.get("/me")
 def get_me(current_user: User = Depends(get_current_user)):
-    return {"id": current_user.id, "name": current_user.name, "email": current_user.email}
+    return {
+        "id": current_user.id,
+        "name": current_user.name,
+        "username": current_user.username,
+        "email": current_user.email,
+    }
